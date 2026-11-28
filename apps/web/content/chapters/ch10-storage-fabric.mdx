@@ -8,25 +8,30 @@ labLink: ""
 
 ## The network you cannot see failing
 
-Chapter 0 told you the three networks exist. It gave you the checkpoint
-math: a 70B parameter model produces a 140 GB checkpoint, written at
-800 Gb/s, taking roughly 1.4 seconds. That number felt clean and
-manageable.
+Chapter 0 introduced four functional fabric roles: compute, storage,
+in-band management, and out-of-band management. It also gave you the first
+checkpoint calculation: 70B parameters x 2 bytes per BF16 parameter =
+140 GB of model weights only. That is not automatically a complete
+training checkpoint, which may also include gradients, optimizer state,
+master weights, framework metadata, or deliberately replicated data.
 
 Here is what Chapter 0 did not tell you.
 
-When 32 DGX nodes each attempt a checkpoint simultaneously -- which is
-exactly what happens at a synchronised save point in distributed training --
-those 32 nodes produce 32 x 140 GB = 4.5 TB of write traffic in the same
-1.4-second window. That traffic hits the storage fabric all at once.
-If the storage fabric cannot sustain 32 parallel writes at full speed,
-checkpoint time extends. Every second of extension is 32,000 GPU-hours
-sitting idle on a 4,000-node cluster at $500 per GPU-hour.
+Distributed checkpoint implementations normally shard or coordinate writes;
+they do not require every node to write a complete copy of the model.
+As a deliberately replicated-write illustration, however, if 32 DGX nodes
+each wrote 140 GB in the same 1.4-second window, the aggregate demand would
+be 32 x 140 GB = 4,480 GB = 4.48 TB. That traffic hits the storage
+system in aggregate. If the storage fabric cannot sustain the required
+parallel write bandwidth, checkpoint time extends.
 
-At $133 per second of cluster idle, a storage bottleneck that adds
-ten seconds to every checkpoint -- and checkpoints happen every ten to
-thirty minutes -- costs between $25,000 and $75,000 per day in wasted
-compute. Silently. With no error messages visible on the compute fabric.
+GPU-hour accounting is dimensional: for a 32,000-GPU cluster, one additional
+second of cluster-wide blocking is 32,000 / 3,600 = 8.8889 GPU-hours.
+Using the explicitly hypothetical $5/GPU-hour teaching value from the
+Chapter 0 calculator, that is approximately $44.44 per added second and
+$444.44 for ten added seconds per checkpoint. Multiply that figure by the
+number of checkpoints per day if you want a daily estimate. This cost can
+accumulate silently, with no error messages visible on the compute fabric.
 
 The storage fabric is the network you cannot see failing from the
 perspective of the tools this course has taught you so far.
@@ -38,10 +43,10 @@ and what to look for when it goes wrong.
 
 ## Act 1 -- Why isolation is not optional
 
-Chapter 0 Act 9 states that storage traffic is kept separate from
-compute traffic "so storage traffic cannot interfere with training
-communication." That sentence is correct. This act explains the mechanism
-behind it.
+Chapter 0 Act 9 now states the narrower engineering principle: separating
+compute and storage traffic can reduce contention and improve operational
+isolation, but it does not eliminate every shared resource or application-
+level dependency. This act explains the mechanism behind that principle.
 
 <StorageSeparationViz />
 
@@ -413,18 +418,21 @@ Checkpointing creates two costs that pull in opposite directions.
 Checkpoint overhead cost: the time the cluster spends writing the
 checkpoint, multiplied by the number of GPUs sitting idle during
 that write. At 1.4 seconds per checkpoint on a 32,000-GPU cluster
-at $500/GPU-hour, each checkpoint costs:
+at the explicitly hypothetical teaching value of $5/GPU-hour, each checkpoint costs:
 
-32,000 GPUs x 1.4 seconds x ($500 / 3600 seconds) = $6,222 per checkpoint.
+32,000 GPUs x 1.4 seconds / 3,600 seconds/hour = 12.444 GPU-hours.
+12.444 GPU-hours x $5/GPU-hour = approximately $62.22 per checkpoint.
 
 If you checkpoint every 10 minutes, that is 6 checkpoints per hour
-x $6,222 = $37,333 per hour in checkpoint overhead.
+x $62.22 = approximately $373.33 per hour in checkpoint blocking overhead
+under the simplifying assumption that all GPUs block for the full write.
 
 Recovery cost: when a failure occurs and the cluster rolls back to
 the last checkpoint, all GPU-hours since that checkpoint are wasted.
 If you checkpoint every 30 minutes and a failure occurs 29 minutes
-after the last checkpoint, you waste 29 minutes x 32,000 GPUs x $8.33
-per GPU-minute = $7.7 million in wasted compute on that one failure.
+after the last checkpoint, you waste 29 minutes x 32,000 GPUs / 60 minutes
+per hour = 15,466.7 GPU-hours. At the same hypothetical $5/GPU-hour that is
+approximately $77,333 in wasted compute on that one failure.
 
 **The MTBF-driven optimisation**
 
@@ -674,9 +682,10 @@ capacity.
 Chapter 0 gave you the storage fabric in three sentences. This chapter
 gave you the engineering underneath those sentences.
 
-You understand why the storage fabric is physically separate -- not as a
-best practice, but because mixing storage and compute traffic on the same
-switches creates PFC interactions and buffer contention that degrades both.
+You understand why the storage fabric is operationally and often physically
+separate -- not as an absolute guarantee of isolation, but because reducing
+shared-switch contention between storage and compute traffic can avoid PFC
+interactions and buffer contention that degrade both.
 The traffic pattern mismatch between sustained sequential storage transfers
 and bursty synchronised AllReduce traffic is fundamental, not incidental.
 

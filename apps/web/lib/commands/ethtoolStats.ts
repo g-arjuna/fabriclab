@@ -1,5 +1,6 @@
 import type { CommandResult } from "@/types";
 import { useLabStore } from "@/store/labStore";
+import { normalizeRails } from "@/lib/lab0State";
 
 export function ethtoolStats(): CommandResult {
   const {
@@ -45,8 +46,8 @@ export function ethtoolStats(): CommandResult {
 }
 
 export function ethtoolStatsEth3(): CommandResult {
-  const { topology } = useLabStore.getState()
-  const rails = topology.rails ?? []
+  const { topology, setCondition, markVerified } = useLabStore.getState()
+  const rails = normalizeRails(topology.rails)
   const rail3 = rails.find(r => r.id === 3)
 
   if (!rail3) {
@@ -56,27 +57,62 @@ export function ethtoolStatsEth3(): CommandResult {
     }
   }
 
-  const isPortFailed = rail3.switchPort === 'error-disabled'
+  const carrierLost = rail3.carrierState !== 'up'
+  if (carrierLost && useLabStore.getState().lab.labId === 'lab0-failed-rail') {
+    setCondition('nicEvidence', true)
+    markVerified('nicEvidence')
+  }
 
   return {
-    output: `NIC statistics (ConnectX-7 · eth3 / mlx5_3 — Rail 3):
-  rx_prio3_pause:       0
-  tx_prio3_pause:       0
-  rx_ecn_marked_pkts:   0
-  tx_discards_phy:      ${isPortFailed ? '0' : '0'}
-  link_speed:           400Gb/s
-  link_state:           ${isPortFailed ? 'up' : 'up'}
+    output: `[SIMULATED ABRIDGED DRIVER STATISTICS — ethtool -S style; fixture snapshot for the documented Lab 0 carrier-loss scenario]
+NIC statistics for ${rail3.netdevName} (${rail3.nicName}, Rail 3):
+  rx_packets:             ${carrierLost ? '1842104' : '1842388'}
+  tx_packets:             ${carrierLost ? '1931129' : '1934820'}
+  rx_bytes:               ${carrierLost ? '274887364608' : '274903420928'}
+  tx_bytes:               ${carrierLost ? '287220105216' : '287511347200'}
+  rx_prio3_pause:         0
+  tx_prio3_pause:         0
+  rx_ecn_marked_pkts:     0
+  tx_discards_phy:        0
+  link_down_events:       ${carrierLost ? '3' : '0'}
 
-${isPortFailed
-  ? `NOTE: NIC reports link UP — physical signal is present on the cable.
-  tx_discards_phy: 0 — the NIC is not dropping; it is not receiving traffic.
-  This is consistent with the switch port being Err-Disabled:
-  the cable carries signal but the switch is not forwarding frames.
-  
-  The NIC cannot detect the switch-side fault. Check the switch:
-  → Switch to leaf-rail3 terminal and run: show switch port rail3`
-  : `Rail 3 NIC healthy. No errors. Link active and forwarding.`}`,
+[SIMULATION INTERPRETATION — not ethtool output]
+ethtool -S exposes cumulative driver counters, not authoritative present-tense link state. The nonzero link-down-event count is part of this fixture's documented carrier-loss snapshot; it is not inferred from unrelated RDMA, forwarding, or application failure. Cumulative counters cannot independently establish the current link state. Confirm current administrative and carrier state with 'ip link show dev eth3', then correlate host evidence with switch-side NVUE evidence.`,
     conceptId: 'rocev2',
     type: 'info',
+  }
+}
+
+export function ipLinkShowEth3(): CommandResult {
+  const { topology, setCondition, markVerified } = useLabStore.getState()
+  const rails = normalizeRails(topology.rails)
+  const rail3 = rails.find(r => r.id === 3)
+
+  if (!rail3) {
+    return {
+      output: `Device "eth3" does not exist.`,
+      type: 'error',
+    }
+  }
+
+  const adminUp = rail3.adminState === 'up'
+  const carrierUp = rail3.carrierState === 'up'
+  const flags = `${carrierUp ? '' : 'NO-CARRIER,'}BROADCAST,MULTICAST${adminUp ? ',UP' : ''}`
+  const state = carrierUp ? 'UP' : 'DOWN'
+
+  if (!carrierUp && useLabStore.getState().lab.labId === 'lab0-failed-rail') {
+    setCondition('nicEvidence', true)
+    markVerified('nicEvidence')
+  }
+
+  return {
+    output: `[SIMULATED ip output — abridged]
+3: eth3: <${flags}> mtu 9000 qdisc mq state ${state} mode DEFAULT group default qlen 1000
+    link/ether 50:6b:4b:a1:b2:03 brd ff:ff:ff:ff:ff:ff
+
+[SIMULATION INTERPRETATION — not ip output]
+The UP flag in the angle brackets is the administrative interface flag. NO-CARRIER/state DOWN is the currently detected carrier/link state. A host interface can therefore be administratively up while having no carrier. Use this as present-tense host link evidence; use 'ethtool -S eth3' only for cumulative driver/event counters.`,
+    conceptId: 'rocev2',
+    type: carrierUp ? 'success' : 'error',
   }
 }

@@ -1,6 +1,7 @@
 export const ETHTOOL_STATS_COMMAND = "ethtool -S eth0" as const;
 export const ETHTOOL_STATS_ETH1_COMMAND = "ethtool -S eth1" as const;
 export const ETHTOOL_STATS_ETH3_COMMAND = "ethtool -S eth3" as const;
+export const IP_LINK_ETH3_COMMAND = "ip link show dev eth3" as const;
 export const ETHTOOL_STATS_ETH2_COMMAND = "ethtool -S eth2" as const;
 export const ETHTOOL_STATS_ETH5_COMMAND = "ethtool -S eth5" as const;
 
@@ -57,6 +58,7 @@ export const KNOWN_COMMANDS = [
   "show ufm events",
   "show ufm port leaf-rail5 swp7",
   "show ufm topology",
+  "show rail topology",
   "show dcgm gpu5",
   "show dcgm all",
   "dcgmi dmon -i 5 -c 1",
@@ -73,6 +75,7 @@ export const KNOWN_COMMANDS = [
   ETHTOOL_STATS_ETH1_COMMAND,
   ETHTOOL_STATS_ETH2_COMMAND,
   ETHTOOL_STATS_ETH3_COMMAND,
+  IP_LINK_ETH3_COMMAND,
   ETHTOOL_STATS_ETH5_COMMAND,
   "nccl-debug --transport",
   "rdma link show",
