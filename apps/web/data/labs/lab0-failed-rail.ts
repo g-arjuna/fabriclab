@@ -32,6 +32,7 @@ export const lab0Devices: LabDevice[] = [
       "rdma link show",
       "ethtool -S eth0",
       "ethtool -S eth3",
+      "ip link show dev eth3",
       "help",
       "hint",
     ],
@@ -96,7 +97,7 @@ Cluster topology:
 
 Your task:
   1. Identify which rail failed and map it to the switch port in the fabric inventory
-  2. Inspect the DGX-side RDMA port state and the corresponding NIC statistics
+  2. Inspect the DGX-side RDMA port state and either present-tense NIC link state or corresponding NIC statistics
   3. Inspect the corresponding Cumulus leaf interface
   4. Identify the switch-side protection mechanism and distinguish administrative, carrier, RDMA, forwarding, and application state`,
   initialTopology: {
@@ -122,13 +123,13 @@ Your task:
       level: 2,
       triggerAfterMistakes: 6,
       triggerAfterSeconds: 240,
-      text: "After the inventory identifies Rail 3, inspect both host-side evidence categories on the DGX: 'rdma link show' for RDMA port state and 'ethtool -S eth3' for NIC driver evidence. Then open leaf-rail3 and inspect swp5 with NVUE.",
+      text: "After the inventory identifies Rail 3, inspect both host-side evidence categories on the DGX: 'rdma link show' for RDMA port state and either 'ip link show dev eth3' for present-tense host link/carrier evidence or 'ethtool -S eth3' for cumulative NIC driver evidence. Then open leaf-rail3 and inspect swp5 with NVUE.",
     },
     {
       level: 3,
       triggerAfterMistakes: 10,
       triggerAfterSeconds: 360,
-      text: "Solution sequence: fabric inventory 'show rail topology' (Rail 3 -> leaf-rail3 swp5 -> mlx5_3/eth3), DGX 'rdma link show' and 'ethtool -S eth3', then leaf-rail3 'nv show interface swp5 link'. In this documented protodown/linkflap scenario, administrative state remains up while carrier and operational forwarding state are down. The host administrative flag can remain up even though carrier is lost.",
+      text: "Solution sequence: fabric inventory 'show rail topology' (Rail 3 -> leaf-rail3 swp5 -> mlx5_3/eth3), DGX 'rdma link show' plus 'ip link show dev eth3' or 'ethtool -S eth3', then leaf-rail3 'nv show interface swp5 link'. In this documented protodown/linkflap scenario, administrative state remains up while carrier and operational forwarding state are down. The host administrative flag can remain up even though carrier is lost.",
     },
   ],
 };

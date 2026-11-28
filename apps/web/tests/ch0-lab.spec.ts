@@ -38,7 +38,7 @@ async function completeIntendedWorkflow(page: Page) {
   await expectConditionMet(page, "RDMA port evidence inspected", true);
   mkdirSync(reviewDir, { recursive: true });
   await page.screenshot({ path: `${reviewDir}/r2-17-lab0-host-rdma-evidence.png`, fullPage: true });
-  await typeCommand(page, "ethtool -S eth3");
+  await typeCommand(page, "ip link show dev eth3");
   await expectConditionMet(page, "NIC counter evidence inspected", true);
   await page.screenshot({ path: `${reviewDir}/r2-18-lab0-host-nic-evidence.png`, fullPage: true });
 
@@ -63,6 +63,28 @@ test("Lab 0 intended solution requires correlated host, NIC, inventory, and swit
   mkdirSync(reviewDir, { recursive: true });
   await page.screenshot({ path: `${reviewDir}/16-failed-rail-lab-completion.png`, fullPage: true });
 });
+test("Lab 0 accepts a valid switch-first diagnostic sequence once remaining evidence is obtained", async ({ page }) => {
+  test.setTimeout(120_000);
+  await openLab(page);
+
+  await selectDevice(page, /Leaf Switch Rail 3/);
+  await typeCommand(page, "nv show interface swp5 link");
+  await expectConditionMet(page, "Fault isolated to switch port", true);
+  await expect(page.getByText("Lab complete", { exact: false })).toHaveCount(0);
+
+  await selectDevice(page, /DGX H100 Node A/);
+  await typeCommand(page, "rdma link show");
+  await expectConditionMet(page, "RDMA port evidence inspected", true);
+  await typeCommand(page, "ethtool -S eth3");
+  await expectConditionMet(page, "NIC counter evidence inspected", true);
+  await expect(page.getByText("Lab complete", { exact: false })).toHaveCount(0);
+
+  await selectDevice(page, /Fabric inventory server/);
+  await typeCommand(page, "show rail topology");
+  await expectConditionMet(page, "Rail identified", true);
+  await expect(page.getByText("Lab complete", { exact: false }).first()).toBeVisible({ timeout: 10_000 });
+});
+
 
 test("Lab 0 negative paths do not grant unrelated completion evidence", async ({ page }) => {
   test.setTimeout(120_000);

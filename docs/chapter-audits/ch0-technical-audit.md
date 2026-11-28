@@ -151,12 +151,97 @@ Entries identify exact commands and outcomes from the final local production ser
 | TypeScript validation | `npx tsc --noEmit` in `apps/web` | PASS | Exit 0 after final edits. |
 | Production build | `npm run build` in `apps/web` | PASS | Exit 0; Next.js 16.4.6 compiled and generated the application. |
 | Numerical regression tests | `node --experimental-strip-types --test tests/ch0-math.test.ts` | PASS: 10/10 | Includes invalid discrete/non-finite input coverage. |
-| Chapter 0 technical behavior | `npx playwright test tests/ch0.technical.spec.ts --workers=1` | PASS: 9/9 | Stateful host, AllReduce, NVLink, packet recovery, rail topology, fabric roles, ECMP/flowlet, checkpoint, navigation/mobile/browser-health tests. |
-| Chapter 0 lab behavior | `npx playwright test tests/ch0-lab.spec.ts --workers=1` | PASS: 3/3 | Intended evidence workflow, negative paths, device gating, reset. |
-| Shared simulator regression | `npx playwright test tests/ch0-shared-regression.spec.ts --workers=1` | PASS: 2/2 | Credential-independent lab0a and lab9 regression coverage. |
-| Chapter 0 smoke | `npx playwright test tests/ch0.smoke.spec.ts --workers=1` | PASS: 1/1 | No unexpected browser errors. |
-| Public smoke | `npx playwright test tests/public.smoke.spec.ts --workers=1` | PASS: 1/1 | Public local-mode surfaces render. |
-| Chapter 16 regression | `npx playwright test tests/ch16.rdma-write.smoke.spec.ts --workers=1` | PASS: 1/1 | RDMA WRITE completion semantics remain protected. |
+| Chapter 0 technical behavior | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0.technical.spec.ts --workers=1` | PASS: 10/10 | Stateful host, AllReduce, NVLink, packet recovery, rail topology, fabric roles, ECMP/flowlet, checkpoint, all-page six-width responsive, and representative learner-journey/browser-health tests. |
+| Chapter 0 lab behavior | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0-lab.spec.ts --workers=1` | PASS: 4/4 | Inventory-first workflow, switch-first workflow, negative evidence paths, device gating, reset. |
+| Shared simulator regression | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0-shared-regression.spec.ts --workers=1` | PASS: 2/2 | Credential-independent lab0a and lab9 regression coverage. |
+| Chapter 0 smoke | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0.smoke.spec.ts --workers=1` | PASS: 1/1 | No unexpected browser errors. |
+| Public smoke | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/public.smoke.spec.ts --workers=1` | PASS: 1/1 | Public local-mode surfaces render. |
+| Chapter 16 regression | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch16.rdma-write.smoke.spec.ts --workers=1` | PASS: 1/1 | RDMA WRITE completion semantics remain protected. |
 | Authenticated solution-guide suite | `npx playwright test tests/solution-guides.smoke.spec.ts` | BLOCKED — NOT EXECUTED | Required authorized Supabase/service-role and smoke-account environment variables are absent in this environment; not counted as pass or product failure. |
 | Authenticated deployed walkthrough | Browser walkthrough against preview deployment | BLOCKED — NOT EXECUTED | Same missing authorized credentials/session prerequisite. Public Vercel readiness alone does not validate authenticated rendering. |
 | Git whitespace | `git diff --check` | PASS | `git diff --check` exits 0 after final whitespace correction. |
+
+## FINAL closure pass — bounded remediation findings
+
+Closure-pass reviewed commit: `2b213e6f15306646ba3a20f1ec8c573d0c640b7b`. Corrections were implemented on the same PR branch after that commit. The evidence below is local production-build evidence unless explicitly marked blocked/deployed.
+
+| Finding | Confirmed issue or verification requirement | Correction | Validation | Final status |
+|---|---|---|---|---|
+| FINAL-01 | The recoverable RDMA scenario mixed Go-Back-N language with selective retention of later packets and lacked independent acknowledgement state. | `PacketDropCostViz.tsx` now uses one conventional ordered RC Go-Back-N teaching model. PSNs 103/104 are explicitly `arrived out of sequence`, not transport-accepted past missing PSN 102; PSNs 102–104 are retransmitted; next-expected PSN, cumulative acknowledgement, outstanding range, and completion state are visible. Retry exhaustion produces `IBV_WC_RETRY_EXC_ERR`, QP ERR, and subsequent software observation without implying polling causes the transition. | Technical browser test traverses every TCP, healthy-RDMA, recoverable-RDMA, and unrecoverable-RDMA state, backward navigation, and scenario reset. Focused screenshots `final-08` through `final-11`. | Corrected / locally verified |
+| FINAL-02 | Generic degraded attachment could be rendered as switch protodown/linkflap; explicit administrative/carrier/speed state could be ignored; carrier loss was conflated with administrative disablement. | `lab0State.ts` normalizes explicit host, carrier, RDMA, switch-admin, switch-carrier, protodown-reason, GUID, and speed fields. Handlers derive output from those fields. `linkflap` is displayed only when the fixture explicitly has protodown plus that reason. Carrier loss is represented as link-down/no-carrier rather than universal administrative disablement. Lab 9's active-host/protodown-switch trap remains scoped to its legacy scenario. | `tests/ch0-lab0-state.test.ts`: 6/6 for healthy, carrier-loss/linkflap, host-only degradation, reasonless switch failure, admin-down, and Lab 9 scoping. Shared browser regression: 2/2. | Corrected / locally verified |
+| FINAL-03 | Switch-first legitimate evidence was order-dependent; host statistics were being used where present-tense link evidence was needed. | Fault isolation evidence is independent of inventory ordering. `ip link show dev eth3` was added as read-only host evidence distinguishing administrative `UP` from `NO-CARRIER`/state `DOWN`; `ethtool -S eth3` is explicitly cumulative fixture counter evidence. Hints/solution expectations use distinct evidence categories. | Lab browser tests: inventory-first and switch-first workflows pass; wrong/healthy interfaces and unrelated evidence do not complete; reset clears evidence. 4/4 passed. | Corrected / locally verified |
+| FINAL-04 | Host-memory staging looked simultaneous; NVLink/GPU geometry overlapped; ordinary NIC DMA was untested; rail SU boundaries/membership were inconsistent. | Host staging now has explicit ordered stage 1 and stage 2 payload paths. Geometry separates NVLink/NVSwitch and GPU 1. Ordinary NIC DMA, GPUDirect RDMA, and NVLink modes are tested. Rail topology uses mode-specific logical membership and positions the shared spine outside SU boundaries. | Technical browser test validates active edges, stage attributes, node membership, boundaries, and destination leaves. Screenshots `final-01` through `final-04`, `final-12` through `final-14`. Rendered screenshots were inspected. | Corrected / locally verified |
+| FINAL-05 | The four-rank AllReduce example skipped intermediate rounds and retained ambiguous replica/shard labeling. | `lib/ch0RingExample.ts` deterministically computes initial ownership, three reduce-scatter rounds, three all-gather rounds, and final replicated vectors from the original input vectors. GPU cards now identify replicated data parallelism; FSDP/ZeRO remains a separate qualification. | `tests/ch0-ring-example.test.ts`: 4/4. Browser test traverses rounds backward/forward. Screenshots `final-05` and `final-06`. | Corrected / locally verified |
+| FINAL-06 | Flowlet reordering was asserted rather than demonstrated; the gap marker was not calculated from timing; Spectrum-X flow distribution could be mistaken for proof of packet spraying. | Flowlet modes now use explicit illustrative microsecond transmit/arrival timing. Insufficient-gap mode shows A4 at 42 µs before A3 at 60 µs and identifies the path change as unsafe/hypothetical. Sufficient-gap mode preserves order. The visualization distinguishes flowlet routing from packet spraying. ECMP distribution is described as aggregate flow placement/conservation, not by itself packet-level spraying. | Browser test exercises static ECMP, sufficient, and insufficient modes; validates uplink `0 ≤ carried ≤ capacity`, total offered = carried + excess, exact arrival ordering, and bar geometry. Screenshots `final-16` through `final-18`. | Corrected / locally verified |
+| FINAL-07 | Chapter 10 opening and direct backward references contradicted corrected Chapter 0 fabric roles, checkpoint sizing, GPU-hour accounting, and isolation scope. | Narrow textual alignment in `ch10-storage-fabric.mdx`: opening fabric-role paragraph; opening checkpoint/distributed-write illustration; opening GPU-hour cost paragraph; Act 1 backward reference to isolation; later checkpoint-cost arithmetic paragraph; conclusion sentence that had absolute physical-isolation wording. No broad Chapter 10 redesign or audit was undertaken. | Local production route `/learn/ch10-storage-fabric` returned HTTP 200 and rendered the corrected four-role, 4,480 GB, and dimensional GPU-hour text. Broader Chapter 10 review remains DEP-003. | Narrowly corrected / locally rendered |
+| FINAL-08 | Reported browser coverage exceeded implemented assertions; responsive coverage regressed; browser-health monitoring was incomplete. | `ch0.technical.spec.ts` now traverses all packet scenarios/steps, validates ECMP conservation in all modes and flowlet arrival order, restores all 15 chapter pages at widths 320/360/390/430/768/1440, checks specified complex visualizations at 320 px, monitors console/page/essential-asset failures throughout the suite, and completes a representative learner journey. Arbitrary waits remain only where pre-existing terminal interaction timing requires short polling and were not broadly refactored. | Technical suite PASS 10/10. Combined lab/shared/smoke/browser regression PASS 9/9. Focused calculation/state tests PASS 20/20. | Corrected / locally verified |
+| FINAL-09 | Authenticated solution-guide and deployed authenticated walkthrough credentials were unavailable. | No authentication or deployment protection was weakened. Environment inspection found no `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `SMOKE_TEST_EMAIL`, `SUPABASE_ADMIN_EMAILS`, or `SMOKE_TEST_AUTH_TOKEN`; neither local nor repo-root `.env.local` exists. No authorized deployed-session path is available in this environment. | **BLOCKED — NOT EXECUTED**: authenticated solution-guide suite. **BLOCKED — NOT EXECUTED**: authenticated deployed walkthrough. These are not counted as passes or product failures. | Blocked by missing authorized credentials |
+
+### Focused screenshot evidence added in this pass
+
+Local evidence under `docs/review/ch0/`:
+
+- `final-01-staging-stage-1-host-ram.png`, `final-02-staging-stage-2-gpu-hbm.png`: ordered conventional host-memory staging.
+- `final-03-gpudirect-rdma-pcie-peer-path.png`: GPUDirect RDMA peer path without intermediate host-RAM staging.
+- `final-04-host-hardware-nvlink-geometry.png`: corrected host hardware geometry.
+- `final-05-allreduce-reduce-scatter-round-3.png`, `final-06-allreduce-all-gather-round-3.png`: computed intermediate rounds.
+- `final-07-direction-normalized-bandwidth.png`: direction-normalized comparison.
+- `final-08-rdma-missing-and-out-of-order.png`: physical arrival versus ordered acceptance.
+- `final-09-rdma-gbn-retransmission-range.png`: PSNs 102–104 retransmitted.
+- `final-10-rdma-successful-ack-completion.png`: acknowledgement advancement and successful completion.
+- `final-11-rdma-retry-exhaustion-qp-error.png`: retry exhaustion, error completion, QP ERR.
+- `final-12` through `final-14`: rail topology modes, including cross-SU spine outside scalable-unit boxes.
+- `final-15`: four functional fabric roles.
+- `final-16` through `final-18`: ECMP conservation and flowlet timing/reordering.
+- `final-19`: checkpoint recalculation after control change.
+- `final-20`: corrected 320 px complex-visualization evidence.
+- `final-21`: Lab 0 completion evidence.
+
+### Final closure validation matrix
+
+Commands were run from `apps/web` against a production build served locally at `http://127.0.0.1:3100` unless otherwise stated.
+
+| Validation | Exact command | Result |
+|---|---|---|
+| TypeScript | `npx tsc --noEmit --project tsconfig.json` | PASS (exit 0) |
+| Production build | `npm run build` | PASS (exit 0) |
+| Chapter 0 math/state/ring tests | `node --experimental-strip-types --test tests/ch0-math.test.ts tests/ch0-ring-example.test.ts tests/ch0-lab0-state.test.ts` | PASS: 20/20 |
+| Chapter 0 technical browser suite | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0.technical.spec.ts --workers=1` | PASS: 10/10 |
+| Chapter 0 lab, shared regression, smoke, public, Ch16 combined run | `PLAYWRIGHT_BASE_URL=http://127.0.0.1:3100 npx playwright test tests/ch0-lab.spec.ts tests/ch0-shared-regression.spec.ts tests/ch0.smoke.spec.ts tests/public.smoke.spec.ts tests/ch16.rdma-write.smoke.spec.ts --workers=1` | PASS: 9/9 |
+| Chapter 10 rendering | HTTP/browser render of `/learn/ch10-storage-fabric` on local production server | PASS: HTTP 200; corrected backward-reference text rendered |
+| Git whitespace | `git diff --check` | PASS (exit 0) |
+| Authenticated solution-guide suite | `npx playwright test tests/solution-guides.smoke.spec.ts` with authorized environment supplied | BLOCKED — NOT EXECUTED here |
+| Authenticated deployed walkthrough | Maintainer browser walkthrough against immutable preview deployment | BLOCKED — NOT EXECUTED here |
+
+### Maintainer procedure for the two blocked authenticated checks
+
+These layers are distinct: local public access, local authenticated access, Vercel deployment access, FabricLab authenticated learner access, and solution-guide access. `PLAYWRIGHT_BASE_URL` alone does not create an authenticated session.
+
+1. Start a production server or select the immutable PR deployment URL.
+2. For local authenticated execution, provide through the approved secret mechanism, without printing values:
+   - `NEXT_PUBLIC_SUPABASE_URL`
+   - `SUPABASE_SERVICE_ROLE_KEY`
+   - `SMOKE_TEST_EMAIL` (or an authorized first entry in `SUPABASE_ADMIN_EMAILS`)
+   - optionally `SMOKE_TEST_LEARNER_EMAIL` if a non-admin learner account is required by the maintainer procedure
+3. For the existing deployed smoke-session path, provide:
+   - `PLAYWRIGHT_BASE_URL=<immutable deployment URL>`
+   - `SMOKE_TEST_AUTH_TOKEN`
+   - `SMOKE_TEST_EMAIL` (or the authorized admin-email fallback)
+4. The existing test helper uses the smoke token at `/api/admin/testing/session`; without that token it mints a local session cookie through Supabase service-role access. An ordinary learner account is sufficient for learner rendering if it has the required entitlement; the smoke helper currently ensures the paid test entitlement for the authorized smoke account. Do not use owner credentials or expose tokens in logs.
+5. If Vercel deployment protection is enabled, run through the project's existing authorized preview-access workflow first (for example, an authorized maintainer browser session or the project's sanctioned automation bypass mechanism). This repository has no committed Vercel-bypass secret name or automated header/cookie wiring, so no new bypass mechanism was invented in this pass.
+6. Run:
+   ```bash
+   cd apps/web
+   PLAYWRIGHT_BASE_URL=<target-url> npx playwright test tests/solution-guides.smoke.spec.ts --workers=1
+   ```
+7. Expected result: every configured solution guide completes without `Command not found`, unavailable-command, unexpected browser console, page exception, or essential asset failures.
+8. For the deployed learner walkthrough, use `docs/chapter-audits/ch0-maintainer-walkthrough.md` against the same immutable deployment and record pass/fail observations. Capture screenshots and console output only after redacting cookies, tokens, email addresses, and credentials.
+
+### Remaining limitations after closure
+
+- Authenticated solution-guide regression: **BLOCKED — NOT EXECUTED** in this environment.
+- Authenticated deployed walkthrough: **BLOCKED — NOT EXECUTED** in this environment.
+- Lab 0 remains a fixed representative carrier-loss/linkflap teaching fixture, not a generalized telemetry simulator or proof of universal peer-carrier behavior across every NIC/switch implementation.
+- Flowlet microsecond values are illustrative timing units, not measured hardware behavior.
+- Chapter 10 received only narrow backward-reference/arithmetic alignment; full Chapter 10 review remains DEP-003.
+- Browser evidence in this closure section is local production-build evidence, not deployed-environment evidence.

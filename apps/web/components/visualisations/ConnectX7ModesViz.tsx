@@ -178,7 +178,7 @@ function Row({ label, value, highlight }: { label: string; value: string; highli
   return (
     <div className="flex gap-2">
       <span className="text-slate-500 shrink-0 w-24">{label}:</span>
-      <span className={highlight ? "text-amber-300" : "text-slate-300"}>{value}</span>
+      <span className={highlight ? "min-w-0 flex-1 break-words text-amber-300" : "min-w-0 flex-1 break-words text-slate-300"}>{value}</span>
     </div>
   )
 }

@@ -3,15 +3,38 @@
 import { useEffect, useState } from "react"
 
 type Scenario = "tcp" | "recoverable" | "unrecoverable" | "healthy"
-type PacketVisualState = "queued" | "inflight" | "received" | "missing" | "retransmitting" | "recovered" | "failed" | "complete"
+type PacketVisualState =
+  | "queued"
+  | "transmitted"
+  | "lost"
+  | "outOfOrder"
+  | "accepted"
+  | "retransmitting"
+  | "acknowledged"
+  | "failed"
+  | "complete"
 
 type PacketSpec = { id: string; label: string; state: PacketVisualState }
+type AckState = {
+  nextExpected: string
+  cumulativeAck: string
+  outstanding: string
+  completion: string
+}
 type StepSpec = {
   label: string
   detail: string
   packets: PacketSpec[]
   endpointState: string
   outcome: string
+  ack: AckState
+}
+
+const noAck: AckState = {
+  nextExpected: "not applicable",
+  cumulativeAck: "not applicable",
+  outstanding: "not applicable",
+  completion: "none",
 }
 
 function rdmaPackets(states: Record<string, PacketVisualState>): PacketSpec[] {
@@ -31,67 +54,94 @@ function tcpPackets(states: Record<string, PacketVisualState>): PacketSpec[] {
   ].map(([id, label]) => ({ id, label, state: states[id] ?? "queued" }))
 }
 
+function ack(nextExpected: string, cumulativeAck: string, outstanding: string, completion: string): AckState {
+  return { nextExpected, cumulativeAck, outstanding, completion }
+}
+
 const scenarios: Record<Scenario, { label: string; color: string; summary: string; steps: StepSpec[] }> = {
   recoverable: {
-    label: "RDMA RC — recoverable loss",
+    label: "RDMA RC — Go-Back-N recoverable loss",
     color: "#f59e0b",
-    summary: "A missing reliable-connected transport packet is retransmitted successfully. The illustrated signaled work request completes successfully and the QP remains RTS.",
+    summary: "A conventional ordered reliable-connected Go-Back-N example. Later packets that physically arrive beyond the missing PSN are not accepted as the next in-order transport packets. Outstanding PSNs 102–104 are retransmitted, acknowledgement state advances, and the signaled work request completes while the QP remains RTS.",
     steps: [
       {
         label: "QP operational; operation posted",
-        detail: "The reliable-connected queue pair is in RTS. The application posts a signaled RDMA WRITE work request. Packet sequence numbers belong to the transport, not to tensor elements.",
+        detail: "The reliable-connected queue pair is in RTS. The application posts one signaled RDMA WRITE work request. Packet sequence numbers belong to the transport, not to tensor elements.",
         packets: rdmaPackets({}),
         endpointState: "QP state: RTS",
         outcome: "No packets have been transmitted in the selected execution state.",
+        ack: ack("102 after PSN 101 is accepted", "none yet", "none", "none"),
       },
       {
         label: "Packets transmitted",
-        detail: "PSNs 101–103 are transmitted; PSN 104 is still queued. Transport transmission does not yet imply application-visible completion.",
-        packets: rdmaPackets({ "101": "received", "102": "inflight", "103": "inflight" }),
+        detail: "The requester transmits PSNs 101–104 for the illustrated operation. Transport transmission does not yet imply application-visible completion.",
+        packets: rdmaPackets({ "101": "transmitted", "102": "transmitted", "103": "transmitted", "104": "transmitted" }),
         endpointState: "QP state: RTS",
-        outcome: "Receiver has accepted PSN 101; PSNs 102–103 are in flight.",
+        outcome: "PSNs 101–104 have been transmitted; the receiver has not completed ordered acceptance.",
+        ack: ack("101", "100 (example initial value)", "101–104", "none"),
       },
       {
-        label: "PSN 102 is missing",
-        detail: "PSN 102 does not arrive while a later sequence number is observed. This is a sequence gap. The final outcome is deliberately not shown yet.",
-        packets: rdmaPackets({ "101": "received", "102": "missing", "103": "received", "104": "received" }),
+        label: "PSN 101 accepted; PSN 102 lost",
+        detail: "PSN 101 is accepted and cumulatively acknowledged. PSN 102 is lost. Physical transmission of a packet is not the same as ordered receiver acceptance.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "lost", "103": "transmitted", "104": "transmitted" }),
         endpointState: "QP state: RTS",
-        outcome: "Sequence gap detected at or after PSN 102; completion has not occurred.",
+        outcome: "PSN 101 is acknowledged; PSN 102 is missing.",
+        ack: ack("102", "101", "102–104", "none"),
       },
       {
-        label: "Loss detection",
-        detail: "Depending on implementation and timeout behavior, the receiver can signal the sequence gap or the sender can detect missing acknowledgments. Retry has not yet succeeded.",
-        packets: rdmaPackets({ "101": "received", "102": "missing", "103": "received", "104": "received" }),
-        endpointState: "QP state: RTS · recovery armed",
-        outcome: "The QP is still operational; recovery is required before completion.",
+        label: "Later packets arrive out of sequence",
+        detail: "PSNs 103 and 104 physically arrive while the receiver still expects PSN 102. In this conventional Go-Back-N model they are arrived-but-out-of-sequence packets and are not accepted as the next in-order transport data.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "lost", "103": "outOfOrder", "104": "outOfOrder" }),
+        endpointState: "QP state: RTS",
+        outcome: "Physical arrival occurred for later packets, but ordered transport acceptance remains blocked at PSN 102.",
+        ack: ack("102", "101", "102–104", "none"),
       },
       {
-        label: "Retransmission in progress",
-        detail: "The implementation retransmits outstanding data according to its transport recovery rule. RC implementations commonly use Go-Back-N-style behavior, but details are implementation-specific.",
-        packets: rdmaPackets({ "101": "received", "102": "retransmitting", "103": "received", "104": "received" }),
-        endpointState: "QP state: RTS",
-        outcome: "PSN 102 is being retransmitted; no completion has been reported.",
+        label: "Sequence error is detected",
+        detail: "The receiver cannot close the sequence gap by accepting 103 or 104 first. A sequence-error indication and/or missing acknowledgement causes the requester to enter transport recovery. Implementation timer and acknowledgment details vary; the ordering rule illustrated here does not.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "lost", "103": "outOfOrder", "104": "outOfOrder" }),
+        endpointState: "QP state: RTS · Go-Back-N recovery armed",
+        outcome: "The QP is still operational; outstanding packets from the missing sequence point must be recovered.",
+        ack: ack("102", "101", "102–104", "none"),
       },
       {
-        label: "Acknowledgment advances",
-        detail: "The retransmission arrives and acknowledgment state advances. Previously received later packets do not need to represent a new application operation.",
-        packets: rdmaPackets({ "101": "received", "102": "recovered", "103": "received", "104": "received" }),
+        label: "PSNs 102–104 retransmitted",
+        detail: "Go-Back-N recovery retransmits the outstanding sequence range beginning at PSN 102. PSNs 103 and 104 are resent even though copies physically arrived earlier, because those out-of-sequence copies were not accepted in this model.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "retransmitting", "103": "retransmitting", "104": "retransmitting" }),
+        endpointState: "QP state: RTS · retransmission in progress",
+        outcome: "The actual retransmission range is PSNs 102–104; no completion has been reported.",
+        ack: ack("102", "101", "102–104", "none"),
+      },
+      {
+        label: "Recovered sequence accepted",
+        detail: "The retransmitted packets arrive in sequence. The receiver can now accept PSNs 102–104 because the missing sequence point has been repaired.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "accepted", "103": "accepted", "104": "accepted" }),
         endpointState: "QP state: RTS",
-        outcome: "The sequence gap is repaired; the QP never left RTS.",
+        outcome: "Ordered acceptance is complete through PSN 104; acknowledgement generation can now advance.",
+        ack: ack("105", "101 until cumulative acknowledgement is generated", "102–104 pending acknowledgement", "none"),
+      },
+      {
+        label: "Acknowledgement advances",
+        detail: "The receiver acknowledges the recovered ordered sequence. The transport gap is repaired; acknowledgement state is transport evidence, not yet proof that software has observed a work completion.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "acknowledged", "103": "acknowledged", "104": "acknowledged" }),
+        endpointState: "QP state: RTS",
+        outcome: "The cumulative acknowledgement has advanced through PSN 104.",
+        ack: ack("105", "104", "none", "completion generated; software has not yet observed it"),
       },
       {
         label: "Signaled work completion succeeds",
-        detail: "Because the illustrated work request is signaled and transport recovery succeeded, the requester can observe a successful work completion. This does not prove that a remote application consumed the data, that a remote receive CQ entry exists for an ordinary RDMA WRITE, or that data was persisted.",
+        detail: "Because the illustrated work request is signaled and transport recovery succeeded, polling the CQ can observe a successful work completion. This does not prove that a remote application consumed the data, that a remote receive CQ entry exists for an ordinary RDMA WRITE, or that data was persisted.",
         packets: rdmaPackets({ "101": "complete", "102": "complete", "103": "complete", "104": "complete" }),
         endpointState: "QP state: RTS",
         outcome: "Application-visible result: successful completion after additional latency.",
+        ack: ack("105", "104", "none", "successful completion observed"),
       },
     ],
   },
   unrecoverable: {
     label: "RDMA RC — transport retry exhaustion",
     color: "#ef4444",
-    summary: "A specific transport retry-exhaustion example: retransmission never obtains the required acknowledgment, retry_cnt is exhausted, the signaled request completes with retry-exceeded error, and the affected QP enters ERR.",
+    summary: "A transport retry-exhaustion example: retransmission never obtains the required acknowledgement, retry_cnt is exhausted, the transport fails the operation, the QP enters ERR, and an error completion is produced. Polling the CQ is how software observes that completion; polling is not what causes the QP transition.",
     steps: [
       {
         label: "QP operational",
@@ -99,48 +149,55 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
         packets: rdmaPackets({}),
         endpointState: "QP state: RTS",
         outcome: "No failure has occurred in the selected execution state.",
+        ack: ack("101", "100 (example initial value)", "none", "none"),
       },
       {
         label: "PSN 102 lost; acknowledgement missing",
-        detail: "The initial symptoms can look like recoverable loss. The sender does not receive the required acknowledgment for PSN 102.",
-        packets: rdmaPackets({ "101": "received", "102": "missing", "103": "missing", "104": "queued" }),
+        detail: "The initial symptoms can look like recoverable loss. The sender does not receive the required acknowledgement for PSN 102. Later sequence numbers do not repair the ordered gap in this Go-Back-N example.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "lost", "103": "outOfOrder", "104": "queued" }),
         endpointState: "QP state: RTS",
         outcome: "Loss detected; no error completion yet.",
+        ack: ack("102", "101", "102–104", "none"),
       },
       {
         label: "Retry attempts",
-        detail: "The transport retries within the QP's configured retry limit. In this example the path remains broken, so retries also fail.",
-        packets: rdmaPackets({ "101": "received", "102": "retransmitting", "103": "missing", "104": "queued" }),
+        detail: "The transport retries outstanding packets within the QP's configured retry limit. In this example the path remains broken, so retries also fail.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "retransmitting", "103": "retransmitting", "104": "retransmitting" }),
         endpointState: "QP state: RTS · transport retries in progress",
         outcome: "Retry attempts have not exhausted the configured limit yet.",
+        ack: ack("102", "101", "102–104", "none"),
       },
       {
         label: "Transport retry limit exhausted",
-        detail: "The configured transport retry count is exhausted. This is a specific failure mechanism; it must not be blurred with receiver-not-ready retries or remote memory access errors.",
-        packets: rdmaPackets({ "101": "received", "102": "failed", "103": "failed", "104": "queued" }),
-        endpointState: "QP state: RTS transitioning toward error handling",
-        outcome: "Transport recovery has failed.",
+        detail: "The configured transport retry count is exhausted. At this point the transport operation has failed; software has not necessarily observed a completion yet.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "failed", "103": "failed", "104": "failed" }),
+        endpointState: "QP state: transport failure detected",
+        outcome: "Transport recovery has failed and retry exhaustion is now determined.",
+        ack: ack("102", "101", "102–104 unacknowledged", "error completion being generated"),
       },
       {
-        label: "Failed work completion",
-        detail: "The signaled work request completes in error. The representative completion status is retry-exceeded error (for example IBV_WC_RETRY_EXC_ERR in Verbs terminology).",
-        packets: rdmaPackets({ "101": "received", "102": "failed", "103": "failed", "104": "failed" }),
-        endpointState: "Completion: retry-exceeded error",
+        label: "QP enters ERR; error completion produced",
+        detail: "As related consequences of the transport failure, the affected QP transitions to ERR and the failed signaled work request receives an error completion. The representative Verbs status is IBV_WC_RETRY_EXC_ERR. Polling the CQ does not cause the error; it is how software observes the completion.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "failed", "103": "failed", "104": "failed" }),
+        endpointState: "QP state: ERR · completion status IBV_WC_RETRY_EXC_ERR",
+        outcome: "The failed work request is complete in error; any subsequent WRs on the affected QP may be flushed separately.",
+        ack: ack("102", "101", "none — operation failed", "IBV_WC_RETRY_EXC_ERR generated"),
+      },
+      {
+        label: "Software observes the failure",
+        detail: "A thread polling or otherwise processing the CQ observes IBV_WC_RETRY_EXC_ERR for the failed signaled WR. The observation order in software does not change the underlying transport failure or QP state.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "failed", "103": "failed", "104": "failed" }),
+        endpointState: "QP state: ERR · error completion observed",
         outcome: "The application or collective library must handle failure explicitly.",
-      },
-      {
-        label: "Affected QP enters ERR",
-        detail: "For this selected transport retry-exhaustion scenario, the affected QP transitions to ERR. ibstat port state is not QP state and cannot substitute for completion/error diagnostics.",
-        packets: rdmaPackets({ "101": "received", "102": "failed", "103": "failed", "104": "failed" }),
-        endpointState: "QP state: ERR",
-        outcome: "The QP can no longer complete ordinary new work successfully.",
+        ack: ack("102", "101", "none — operation failed", "IBV_WC_RETRY_EXC_ERR observed"),
       },
       {
         label: "Software recovery required",
         detail: "The communication library or application must destroy/reset/recreate the affected QP, re-establish communication state, and decide whether the job can continue or must restart.",
-        packets: rdmaPackets({ "101": "received", "102": "failed", "103": "failed", "104": "failed" }),
+        packets: rdmaPackets({ "101": "acknowledged", "102": "failed", "103": "failed", "104": "failed" }),
         endpointState: "QP state: ERR · software recovery required",
         outcome: "No automatic recovery is claimed by this visualization.",
+        ack: ack("102", "101", "none — operation failed", "IBV_WC_RETRY_EXC_ERR observed"),
       },
     ],
   },
@@ -155,27 +212,31 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
         packets: tcpPackets({}),
         endpointState: "TCP state: ESTABLISHED",
         outcome: "No segment is missing in the selected initial state.",
+        ack: { ...noAck, nextExpected: "byte 1000", cumulativeAck: "999", outstanding: "none" },
       },
       {
         label: "Middle segment missing",
         detail: "The segment covering bytes 1460–1919 is lost. Later bytes can arrive, but the receiver cannot deliver a gap in the ordered byte stream to the application.",
-        packets: tcpPackets({ "seg-1000": "received", "seg-1460": "missing", "seg-1920": "received", "seg-2380": "received" }),
+        packets: tcpPackets({ "seg-1000": "acknowledged", "seg-1460": "lost", "seg-1920": "outOfOrder", "seg-2380": "outOfOrder" }),
         endpointState: "TCP state: ESTABLISHED",
-        outcome: "Receive gap: bytes 1460–1919 missing.",
+        outcome: "Receive gap: bytes 1460–1919 missing; later bytes are not ordered application delivery.",
+        ack: { ...noAck, nextExpected: "byte 1460", cumulativeAck: "1459", outstanding: "1460–2839" },
       },
       {
         label: "Receiver signals the gap",
         detail: "Duplicate acknowledgments and selective acknowledgments can tell the sender which byte ranges are missing. A timeout is a fallback rather than the only detection mechanism.",
-        packets: tcpPackets({ "seg-1000": "received", "seg-1460": "missing", "seg-1920": "received", "seg-2380": "received" }),
+        packets: tcpPackets({ "seg-1000": "acknowledged", "seg-1460": "lost", "seg-1920": "outOfOrder", "seg-2380": "outOfOrder" }),
         endpointState: "TCP state: ESTABLISHED · loss recovery",
         outcome: "Sender has evidence of the missing byte range.",
+        ack: { ...noAck, nextExpected: "byte 1460", cumulativeAck: "1459", outstanding: "1460–2839", completion: "gap signaled" },
       },
       {
         label: "Missing segment retransmitted",
         detail: "The sender retransmits the missing byte range according to TCP loss recovery. It does not inherently restart the whole file or connection.",
-        packets: tcpPackets({ "seg-1000": "received", "seg-1460": "retransmitting", "seg-1920": "received", "seg-2380": "received" }),
+        packets: tcpPackets({ "seg-1000": "acknowledged", "seg-1460": "retransmitting", "seg-1920": "outOfOrder", "seg-2380": "outOfOrder" }),
         endpointState: "TCP state: ESTABLISHED · retransmission",
         outcome: "Retransmission is in progress.",
+        ack: { ...noAck, nextExpected: "byte 1460", cumulativeAck: "1459", outstanding: "1460–2839" },
       },
       {
         label: "Ordered byte stream completes",
@@ -183,6 +244,7 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
         packets: tcpPackets({ "seg-1000": "complete", "seg-1460": "complete", "seg-1920": "complete", "seg-2380": "complete" }),
         endpointState: "TCP state: ESTABLISHED",
         outcome: "Application receives ordered data after recovery.",
+        ack: { ...noAck, nextExpected: "byte 2840", cumulativeAck: "2839", outstanding: "none", completion: "ordered data delivered" },
       },
     ],
   },
@@ -197,20 +259,31 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
         packets: rdmaPackets({}),
         endpointState: "QP state: RTS",
         outcome: "Transfer not yet transmitted.",
+        ack: ack("101", "100 (example initial value)", "none", "none"),
       },
       {
         label: "Packets transmitted",
         detail: "PSNs are transmitted without congestion-induced loss in this example.",
-        packets: rdmaPackets({ "101": "inflight", "102": "inflight", "103": "inflight", "104": "inflight" }),
+        packets: rdmaPackets({ "101": "transmitted", "102": "transmitted", "103": "transmitted", "104": "transmitted" }),
         endpointState: "QP state: RTS",
         outcome: "Packets in flight.",
+        ack: ack("101", "100 (example initial value)", "101–104", "none"),
       },
       {
         label: "Packets arrive in sequence",
-        detail: "No sequence gap is observed and no recovery timer is needed.",
-        packets: rdmaPackets({ "101": "received", "102": "received", "103": "received", "104": "received" }),
+        detail: "No sequence gap is observed. Ordered transport acceptance can advance without recovery.",
+        packets: rdmaPackets({ "101": "accepted", "102": "accepted", "103": "accepted", "104": "accepted" }),
         endpointState: "QP state: RTS",
-        outcome: "Acknowledgment state advances normally.",
+        outcome: "Packets accepted in sequence; acknowledgement generation can advance normally.",
+        ack: ack("105", "100 until cumulative acknowledgement is generated", "101–104 pending acknowledgement", "none"),
+      },
+      {
+        label: "Acknowledgement advances",
+        detail: "The receiver acknowledges the ordered sequence. Transport acknowledgement is distinct from software observing the work completion.",
+        packets: rdmaPackets({ "101": "acknowledged", "102": "acknowledged", "103": "acknowledged", "104": "acknowledged" }),
+        endpointState: "QP state: RTS",
+        outcome: "Cumulative acknowledgement advanced through PSN 104.",
+        ack: ack("105", "104", "none", "completion generated"),
       },
       {
         label: "Signaled completion succeeds",
@@ -218,6 +291,7 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
         packets: rdmaPackets({ "101": "complete", "102": "complete", "103": "complete", "104": "complete" }),
         endpointState: "QP state: RTS",
         outcome: "Successful completion without transport loss recovery.",
+        ack: ack("105", "104", "none", "successful completion observed"),
       },
     ],
   },
@@ -225,13 +299,14 @@ const scenarios: Record<Scenario, { label: string; color: string; summary: strin
 
 const stateStyle: Record<PacketVisualState, { bg: string; border: string; label: string }> = {
   queued: { bg: "#0f172a", border: "#475569", label: "queued" },
-  inflight: { bg: "#1e1b4b", border: "#818cf8", label: "in flight" },
-  received: { bg: "#14532d", border: "#22c55e", label: "received" },
-  missing: { bg: "#7f1d1d", border: "#ef4444", label: "missing" },
+  transmitted: { bg: "#1e1b4b", border: "#818cf8", label: "transmitted" },
+  lost: { bg: "#7f1d1d", border: "#ef4444", label: "lost" },
+  outOfOrder: { bg: "#3f3f46", border: "#a1a1aa", label: "arrived out of sequence" },
+  accepted: { bg: "#14532d", border: "#22c55e", label: "accepted" },
   retransmitting: { bg: "#78350f", border: "#f59e0b", label: "retransmitting" },
-  recovered: { bg: "#365314", border: "#84cc16", label: "recovered" },
+  acknowledged: { bg: "#052e2b", border: "#2dd4bf", label: "acknowledged" },
   failed: { bg: "#450a0a", border: "#dc2626", label: "failed" },
-  complete: { bg: "#052e16", border: "#4ade80", label: "complete" },
+  complete: { bg: "#052e16", border: "#4ade80", label: "operation complete" },
 }
 
 export function PacketDropCostViz() {
@@ -246,10 +321,10 @@ export function PacketDropCostViz() {
   return (
     <div data-testid="packet-drop-cost-viz" className="my-8 rounded-2xl border border-white/10 bg-slate-900 p-5">
       <p className="mb-1 text-xs uppercase tracking-widest text-slate-500">Packet loss and transport recovery — deterministic execution states</p>
-      <p className="mb-4 text-xs leading-5 text-slate-500">Use Previous and Next to reconstruct the selected scenario state. Future outcomes are not displayed before they occur.</p>
+      <p className="mb-4 text-xs leading-5 text-slate-500">Use Previous and Next to reconstruct the selected scenario state. Future outcomes are not displayed before they occur. Packet lifecycle state distinguishes transmission, physical arrival, ordered acceptance, acknowledgement, and completion.</p>
       <div className="mb-5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4" role="group" aria-label="Packet-loss scenario">
         {(Object.keys(scenarios) as Scenario[]).map((id) => (
-          <button key={id} type="button" aria-pressed={id === scenario} onClick={() => setScenario(id)}
+          <button key={id} type="button" aria-pressed={id === scenario} onClick={() => { setScenario(id); setStepIndex(0) }}
             className="rounded-xl px-3 py-2 text-left text-xs"
             style={{ backgroundColor: id === scenario ? `${scenarios[id].color}22` : "#0f172a", border: `1px solid ${id === scenario ? scenarios[id].color : "#1e293b"}`, color: id === scenario ? scenarios[id].color : "#94a3b8" }}>
             {scenarios[id].label}
@@ -259,7 +334,7 @@ export function PacketDropCostViz() {
       <div className="grid gap-4 lg:grid-cols-[1fr_0.95fr]">
         <div className="rounded-xl border border-white/10 bg-slate-950/70 p-4" data-testid={`packet-state-${scenario}-step-${safeStepIndex}`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="text-[10px] uppercase tracking-widest text-slate-500">Current packet/segment state</div>
+            <div className="text-[10px] uppercase tracking-widest text-slate-500">Current packet/segment lifecycle state</div>
             <div className="flex gap-2">
               <button type="button" onClick={() => setStepIndex(Math.max(0, safeStepIndex - 1))} disabled={safeStepIndex === 0} className="rounded-lg border border-white/10 px-3 py-1.5 text-xs text-slate-300 disabled:opacity-40">Previous</button>
               <button type="button" onClick={() => setStepIndex(Math.min(current.steps.length - 1, safeStepIndex + 1))} disabled={safeStepIndex === current.steps.length - 1} className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-3 py-1.5 text-xs text-cyan-200 disabled:opacity-40">Next</button>
@@ -277,10 +352,21 @@ export function PacketDropCostViz() {
               )
             })}
           </div>
-          <div className="mt-4 rounded-lg bg-slate-900 p-3">
-            <div className="text-[10px] uppercase tracking-widest text-slate-500">Transport / completion state</div>
-            <p className="mt-1 text-sm font-semibold" style={{ color: current.color }} data-testid="transport-state">{step.endpointState}</p>
-            <p className="mt-2 text-xs leading-5 text-slate-400" data-testid="step-outcome">{step.outcome}</p>
+          <div className="mt-4 grid gap-3 md:grid-cols-2">
+            <div className="rounded-lg bg-slate-900 p-3">
+              <div className="text-[10px] uppercase tracking-widest text-slate-500">Transport / completion state</div>
+              <p className="mt-1 text-sm font-semibold" style={{ color: current.color }} data-testid="transport-state">{step.endpointState}</p>
+              <p className="mt-2 text-xs leading-5 text-slate-400" data-testid="step-outcome">{step.outcome}</p>
+            </div>
+            <div className="rounded-lg bg-slate-900 p-3" data-testid="ack-state">
+              <div className="text-[10px] uppercase tracking-widest text-slate-500">Acknowledgement / completion state</div>
+              <dl className="mt-2 space-y-1 font-mono text-[11px] leading-5 text-slate-300">
+                <div><dt className="inline text-slate-500">next expected: </dt><dd className="inline" data-testid="ack-next-expected">{step.ack.nextExpected}</dd></div>
+                <div><dt className="inline text-slate-500">last cumulative ack: </dt><dd className="inline" data-testid="ack-cumulative">{step.ack.cumulativeAck}</dd></div>
+                <div><dt className="inline text-slate-500">outstanding: </dt><dd className="inline" data-testid="ack-outstanding">{step.ack.outstanding}</dd></div>
+                <div><dt className="inline text-slate-500">completion: </dt><dd className="inline" data-testid="ack-completion">{step.ack.completion}</dd></div>
+              </dl>
+            </div>
           </div>
           <p className="mt-4 text-xs leading-6 text-slate-400">{current.summary}</p>
         </div>

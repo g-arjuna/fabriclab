@@ -54,7 +54,7 @@ const models: Record<Scenario, {
     label: "Spectrum-X illustrative distribution",
     subtitle: "Packet spraying plus reordering architecture",
     uplinks: build([["A"], ["B"], ["C"], ["D"]]),
-    mechanism: "NVIDIA Spectrum-X documentation describes adaptive packet spraying across eligible paths with receiver-side reordering/direct placement by BlueField-3 SuperNIC hardware. For comparison with the same deterministic offered-load model, the carried traffic is shown with the same idealized distribution. This is an architectural illustration, not a benchmark result.",
+    mechanism: "NVIDIA Spectrum-X documentation describes adaptive packet spraying across eligible paths with receiver-side reordering/direct placement by BlueField-3 SuperNIC hardware. For comparison with the same deterministic offered-load model, the aggregate carried traffic is shown with the same idealized distribution. The one-flow-per-uplink labels are an aggregate outcome representation only; they do not themselves depict packet-level spraying. In the packet-spraying architecture, packets or controlled packet groups from an individual flow can use multiple eligible paths, with receiver-side reordering/direct placement. This is an architectural illustration, not a benchmark result.",
     caution: "Packet spraying creates reordering that the architecture must handle. Capabilities depend on the specific switch, SuperNIC/NIC generation, firmware, software stack, transport, and deployment configuration. Do not infer a universal performance percentage.",
   },
 }
@@ -104,7 +104,7 @@ export function ECMPViz() {
           {model.uplinks.map((uplink) => {
             const carriedPct = (uplink.carriedGbps / uplink.capacityGbps) * 100
             return (
-              <div key={uplink.label} data-testid={`ecmp-uplink-${uplink.label}`}>
+              <div key={uplink.label} data-testid={`ecmp-uplink-${uplink.label}`} data-capacity-gbps={uplink.capacityGbps} data-carried-gbps={uplink.carriedGbps} data-excess-gbps={uplink.excessGbps} data-offered-gbps={uplink.flows.reduce((sum, flow) => sum + flowDemand[flow as keyof typeof flowDemand], 0)}>
                 <div className="mb-1 flex flex-wrap justify-between gap-2 text-xs">
                   <span className="text-slate-300">{uplink.label}</span>
                   <span className="font-mono text-slate-400">

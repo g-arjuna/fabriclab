@@ -2,6 +2,7 @@
 
 import { useState } from "react"
 import { ringAllReduceSentGBPerRank } from "@/lib/ch0Math"
+import { computeRingAllReduceSteps, formatHeldChunks, formatVector, ringInputVectors } from "@/lib/ch0RingExample"
 
 type Mode = "memory" | "data" | "tensor" | "pipeline" | "expert"
 
@@ -40,6 +41,8 @@ const modeText: Record<Mode, { what: string; communication: string; placement: s
     placement: "Expert parallelism may be combined with data, tensor, and pipeline parallelism. Its external-network demand depends heavily on routing topology, expert placement, token counts, and implementation.",
   },
 }
+
+const ringSteps = computeRingAllReduceSteps()
 
 const ringExamples = [
   { n: 4, s: 8, label: "N=4, S=8 GB" },
@@ -112,37 +115,60 @@ export function TrainingParallelismViz() {
         {mode === "data" && (
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              {gpuCard("GPU 0", "replica / shard\nbatch A", "#166534")}
-              {gpuCard("GPU 1", "replica / shard\nbatch B", "#166534")}
-              {gpuCard("GPU 2", "replica / shard\nbatch C", "#166534")}
-              {gpuCard("GPU 3", "replica / shard\nbatch D", "#166534")}
+              {gpuCard("GPU 0", "replica\nbatch A", "#166534")}
+              {gpuCard("GPU 1", "replica\nbatch B", "#166534")}
+              {gpuCard("GPU 2", "replica\nbatch C", "#166534")}
+              {gpuCard("GPU 3", "replica\nbatch D", "#166534")}
               <div className="px-2 text-xl text-cyan-300">⟲</div>
               {gpuCard("All ranks", "same reduced result", "#0e7490", true)}
             </div>
             <p className="mt-3 text-xs leading-5 text-slate-400">This card illustrates replicated data parallelism. Inputs 1, 2, 3, and 4 produce the sum 10 at every participant. FSDP/ZeRO sharded variants can instead use parameter all-gathers, gradient reduce-scatters, and related operations depending on configuration.</p>
             <div className="mt-4 rounded-xl border border-cyan-500/20 bg-cyan-500/5 p-3" data-testid="ring-worked-example">
               <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-semibold text-cyan-200">Worked four-rank ring example — four-element vectors</div>
-                <div className="flex gap-1">
-                  {["partition", "reduce-scatter", "all-gather", "final"].map((label, index) => (
-                    <button key={label} type="button" aria-pressed={ringStep === index} onClick={() => setRingStep(index)} className="rounded-md px-2 py-1 text-[10px]" style={{ backgroundColor: ringStep === index ? "#155e75" : "#0f172a", border: `1px solid ${ringStep === index ? "#22d3ee" : "#1e293b"}`, color: ringStep === index ? "#cffafe" : "#94a3b8" }}>{label}</button>
-                  ))}
+                <div>
+                  <div className="text-xs font-semibold text-cyan-200">Worked four-rank ring example — computed intermediate rounds</div>
+                  <div className="mt-1 text-[10px] text-slate-400" data-testid="ring-direction">Ring direction: Rank 0 → Rank 1 → Rank 2 → Rank 3 → Rank 0</div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1">
+                  <button type="button" onClick={() => setRingStep(Math.max(0, ringStep - 1))} disabled={ringStep === 0} className="rounded-md border border-white/10 px-2 py-1 text-[10px] text-slate-300 disabled:opacity-40">Previous round</button>
+                  <button type="button" onClick={() => setRingStep(Math.min(ringSteps.length - 1, ringStep + 1))} disabled={ringStep === ringSteps.length - 1} className="rounded-md border border-cyan-500/30 px-2 py-1 text-[10px] text-cyan-200 disabled:opacity-40">Next round</button>
                 </div>
               </div>
-              <div className="grid gap-2 md:grid-cols-4 font-mono text-[10px]">
-                {([
-                  ["Rank 0", ["[1,2,3,4]", "reduce-scatter end: owns c1=32", "c1=32; gathering c0,c2,c3", "[28,32,36,40]"]],
-                  ["Rank 1", ["[5,6,7,8]", "reduce-scatter end: owns c2=36", "c2=36; gathering c0,c1,c3", "[28,32,36,40]"]],
-                  ["Rank 2", ["[9,10,11,12]", "reduce-scatter end: owns c3=40", "c3=40; gathering c0,c1,c2", "[28,32,36,40]"]],
-                  ["Rank 3", ["[13,14,15,16]", "reduce-scatter end: owns c0=28", "c0=28; gathering c1,c2,c3", "[28,32,36,40]"]],
-                ] as [string, string[]][]).map(([rank, states]) => (
-                  <div key={rank} className="rounded-lg bg-slate-950/70 p-2" data-testid={`ring-${rank.toString().toLowerCase().replace(" ", "-")}`} data-stage={["partition", "reduce-scatter", "all-gather", "final"][ringStep]}>
-                    <div className="mb-1 font-sans font-semibold text-slate-300">{rank}</div>
-                    <div className="text-cyan-100">{states[ringStep]}</div>
-                  </div>
+              <div className="mb-3 flex flex-wrap gap-1" aria-label="Ring example rounds">
+                {ringSteps.map((step, index) => (
+                  <button key={step.id} type="button" aria-pressed={ringStep === index} onClick={() => setRingStep(index)} className="rounded-md px-2 py-1 text-[10px]" style={{ backgroundColor: ringStep === index ? "#155e75" : "#0f172a", border: `1px solid ${ringStep === index ? "#22d3ee" : "#1e293b"}`, color: ringStep === index ? "#cffafe" : "#94a3b8" }}>{step.id === "partition" ? "partition" : step.id === "final" ? "final" : step.id.replace("rs-", "RS ").replace("ag-", "AG ")}</button>
                 ))}
               </div>
-              <p className="mt-2 text-[11px] leading-5 text-slate-400">Each rank partitions its vector into four chunks. Ring reduce-scatter circulates partial sums for multiple steps until each rank owns one fully reduced chunk; the reduce-scatter stage shown here is that endpoint, not a one-hop total. Ring all-gather then circulates those reduced chunks until every rank has the complete reduced vector. No central aggregation GPU is required.</p>
+              <div className="mb-3 rounded-lg bg-slate-950/70 p-2" data-testid="ring-round-summary">
+                <div className="text-[10px] font-semibold uppercase tracking-widest text-cyan-300">{ringSteps[ringStep].label}</div>
+                {ringSteps[ringStep].events.length > 0 ? (
+                  <div className="mt-1 grid gap-1 font-mono text-[10px] text-slate-300 md:grid-cols-2" data-testid="ring-round-events">
+                    {ringSteps[ringStep].events.map((event) => (
+                      <div key={`${event.from}-${event.to}-${event.chunk}`} data-testid={`ring-event-r${event.from}-r${event.to}`}>
+                        Rank {event.from} sends c{event.chunk}={event.value} → Rank {event.to}; Rank {event.to} {event.operation === "reduce" ? "adds it to its partial sum" : "stores a copy without summing again"}
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-[11px] text-slate-400">{ringSteps[ringStep].phase === "partition" ? "Each rank begins with its own four-element vector, partitioned into chunks c0–c3." : "Every rank now holds the same complete reduced vector."}</p>
+                )}
+              </div>
+              <div className="grid gap-2 md:grid-cols-4 font-mono text-[10px]">
+                {ringSteps[ringStep].held.map((held, rank) => {
+                  const outgoing = ringSteps[ringStep].events.find((event) => event.from === rank)
+                  const incoming = ringSteps[ringStep].events.find((event) => event.to === rank)
+                  return (
+                    <div key={rank} className="rounded-lg bg-slate-950/70 p-2" data-testid={`ring-rank-${rank}`} data-stage={ringSteps[ringStep].id}>
+                      <div className="mb-1 font-sans font-semibold text-slate-300">Rank {rank} <span className="font-normal text-slate-500">input [{ringInputVectors[rank].join(",")}]</span></div>
+                      <div className="text-cyan-100" data-testid={`ring-rank-${rank}-held`}>{formatHeldChunks(held)}</div>
+                      <div className="mt-1 text-cyan-200" data-testid={`ring-rank-${rank}-vector`}>{formatVector(held)}</div>
+                      {outgoing && <div className="mt-1 text-amber-200">send c{outgoing.chunk}={outgoing.value} → Rank {outgoing.to}</div>}
+                      {incoming && <div className="text-emerald-200">receive c{incoming.chunk}={incoming.value}; {incoming.operation === "reduce" ? "reduce" : "copy"}</div>}
+                    </div>
+                  )
+                })}
+              </div>
+              <p className="mt-2 text-[11px] leading-5 text-slate-400">The displayed values are computed from the four input vectors for every round. During reduce-scatter, receiving ranks add the arriving chunk contribution to the matching partial sum. During all-gather, reduced chunks are copied around the same ring without being summed again. After three rounds of each phase, every rank has [28,32,36,40]. No central aggregation GPU is required.</p>
             </div>
           </div>
         )}

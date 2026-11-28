@@ -22,7 +22,7 @@ import { lab20, lab20Devices } from "@/data/labs/lab20-evpn-tenant-leak";
 import { calculateOversubscriptionA, calculateOversubscriptionB } from "@/lib/commands/calculateOversubscription";
 import { compareProposals } from "@/lib/commands/compareProposals";
 import { ibstat } from "@/lib/commands/ibstat";
-import { ethtoolStats, ethtoolStatsEth3 } from "@/lib/commands/ethtoolStats";
+import { ethtoolStats, ethtoolStatsEth3, ipLinkShowEth3 } from "@/lib/commands/ethtoolStats";
 import {
   ethtoolStatsPauseStorm,
   handleLab7NvShowInterfaceSwp1CountersQosPfcStats,
@@ -254,6 +254,7 @@ import {
   ETHTOOL_STATS_ETH1_COMMAND,
   ETHTOOL_STATS_ETH2_COMMAND,
   ETHTOOL_STATS_ETH3_COMMAND,
+  IP_LINK_ETH3_COMMAND,
   ETHTOOL_STATS_ETH5_COMMAND,
 } from "@/lib/commandCatalog";
 import { classifyCommand } from "@/lib/commandClassifier";
@@ -1654,6 +1655,7 @@ For per-port counters on this switch, use:
   [ETHTOOL_STATS_ETH1_COMMAND]: () => handleLab0aEthtool("eth1"),
   [ETHTOOL_STATS_ETH2_COMMAND]: ethtoolStatsEth2,
   [ETHTOOL_STATS_ETH3_COMMAND]: ethtoolStatsEth3,
+  [IP_LINK_ETH3_COMMAND]: ipLinkShowEth3,
   [ETHTOOL_STATS_ETH5_COMMAND]: ethtoolStatsEth5ByLab,
   "ethtool -S swp7": handleLab6LeafSwp7Ethtool,
   "nccl-debug --transport": ncclDebugTransport,

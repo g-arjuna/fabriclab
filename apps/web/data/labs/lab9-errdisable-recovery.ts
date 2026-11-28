@@ -79,7 +79,7 @@ export const lab9: LabConfig = {
     rails: [
       { id: 0, nicName: "mlx5_0", nicState: "up", switchPort: "up", guid: "0x506b4b0300a1b200" },
       { id: 1, nicName: "mlx5_1", nicState: "up", switchPort: "up", guid: "0x506b4b0300a1b201" },
-      { id: 2, nicName: "mlx5_2", nicState: "up", switchPort: "error-disabled", guid: "0x506b4b0300a1b202" },
+      { id: 2, nicName: "mlx5_2", nicState: "up", switchPort: "error-disabled", protodownReason: "linkflap", guid: "0x506b4b0300a1b202" },
       { id: 3, nicName: "mlx5_3", nicState: "up", switchPort: "up", guid: "0x506b4b0300a1b203" },
       { id: 4, nicName: "mlx5_4", nicState: "up", switchPort: "up", guid: "0x506b4b0300a1b204" },
       { id: 5, nicName: "mlx5_5", nicState: "up", switchPort: "up", guid: "0x506b4b0300a1b205" },

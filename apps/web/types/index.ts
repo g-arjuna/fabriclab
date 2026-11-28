@@ -8,6 +8,7 @@ export interface RailState {
   nicState: 'up' | 'down'
   carrierState?: 'up' | 'down'
   rdmaPortState?: 'active' | 'down'
+  rdmaPhysicalState?: 'link-up' | 'link-down' | 'disabled'
   switchPort: 'up' | 'down' | 'error-disabled' | 'admin-down'
   switchAdminState?: 'up' | 'down'
   switchCarrierState?: 'up' | 'down'

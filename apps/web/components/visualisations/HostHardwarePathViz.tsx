@@ -26,14 +26,16 @@ const paths: Record<PathId, {
   title: string
   body: string
   payload: EdgeId[]
+  stage2Payload?: EdgeId[]
   control: EdgeId[]
 }> = {
   cpu: {
     label: "Host-memory staging",
     short: "Network → NIC → RAM → PCIe → GPU HBM",
     title: "Conventional host-memory staging path",
-    body: "The NIC DMAs received network data into host RAM. A subsequent copy or DMA operation moves the staged bytes across the PCIe/I/O topology into GPU HBM. Host software configures buffers, performs protocol and application processing, and orchestrates the transfer. DMA avoids per-byte CPU copying for the stages where DMA is used; it does not remove control software.",
-    payload: ["network-nic", "nic-pcie", "pcie-ram", "pcie-gpu0"],
+    body: "The NIC DMAs received network data into host RAM in stage 1. A subsequent copy or DMA operation moves the staged bytes across the PCIe/I/O topology into GPU HBM in stage 2. Host software configures buffers, performs protocol and application processing, and orchestrates the transfer. DMA avoids per-byte CPU copying for the stages where DMA is used; it does not remove control software.",
+    payload: ["network-nic", "nic-pcie", "pcie-ram"],
+    stage2Payload: ["pcie-ram", "pcie-gpu0"],
     control: ["cpu-nic", "ram-cpu", "cpu-gpu0"],
   },
   nic: {
@@ -69,7 +71,7 @@ const componentInfo: Record<ComponentId, { label: string; x: number; y: number; 
   ram: { label: "System RAM", x: 382, y: 48, w: 116, h: 46, detail: "CPU-attached memory used by applications, file systems, drivers, and staging buffers." },
   cpu: { label: "CPU", x: 382, y: 160, w: 116, h: 46, detail: "Runs system software, application control logic, communication setup, and error handling." },
   gpu0: { label: "GPU 0 + HBM", x: 122, y: 204, w: 124, h: 48, detail: "First accelerator and its local high-bandwidth memory." },
-  gpu1: { label: "GPU 1 + HBM", x: 328, y: 232, w: 124, h: 48, detail: "Peer accelerator used for the NVLink example." },
+  gpu1: { label: "GPU 1 + HBM", x: 378, y: 232, w: 124, h: 48, detail: "Peer accelerator used for the NVLink example." },
   nvlink: { label: "NVLink / NVSwitch", x: 260, y: 218, w: 92, h: 34, detail: "Scale-up interconnect domain; distinct from PCIe and external networking." },
 }
 
@@ -100,10 +102,12 @@ function Box({ id, emphasized }: { id: ComponentId; emphasized: boolean }) {
 
 export function HostHardwarePathViz() {
   const [pathId, setPathId] = useState<PathId>("cpu")
+  const [stagingStage, setStagingStage] = useState<1 | 2>(1)
   const [component, setComponent] = useState<ComponentId>("gpu0")
   const selected = paths[pathId]
+  const activePayload = pathId === "cpu" && stagingStage === 2 ? selected.stage2Payload ?? selected.payload : selected.payload
   const involvedComponents = new Set<ComponentId>()
-  for (const edge of [...selected.payload, ...selected.control]) {
+  for (const edge of [...activePayload, ...selected.control]) {
     involvedComponents.add(edgeNames[edge][0])
     involvedComponents.add(edgeNames[edge][1])
   }
@@ -124,8 +128,19 @@ export function HostHardwarePathViz() {
       </div>
       <div className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
         <div className="rounded-2xl border border-white/8 bg-slate-950/70 p-4">
-          <svg viewBox="0 0 530 292" className="w-full" role="img" aria-label={`Host hardware path: ${selected.label}`} data-testid={`host-path-${pathId}`}>
-            {(Object.keys(edgeNames) as EdgeId[]).map((id) => <Edge key={id} id={id} activePayload={selected.payload.includes(id)} activeControl={selected.control.includes(id)} />)}
+
+          {pathId === "cpu" && (
+            <div className="mb-3 rounded-lg border border-emerald-500/20 bg-emerald-500/5 p-2" data-testid="host-staging-stage-selector">
+              <div className="mb-2 text-[10px] uppercase tracking-widest text-emerald-300">Conventional staging is ordered, not simultaneous branching</div>
+              <div className="flex flex-wrap gap-2">
+                <button type="button" aria-pressed={stagingStage === 1} onClick={() => setStagingStage(1)} className="rounded-md px-2 py-1 text-[11px]" style={{ border: `1px solid ${stagingStage === 1 ? "#22c55e" : "#1e293b"}`, color: stagingStage === 1 ? "#bbf7d0" : "#94a3b8", backgroundColor: stagingStage === 1 ? "#14532d" : "#0f172a" }}>1. Network → NIC → PCIe/I/O → host RAM</button>
+                <button type="button" aria-pressed={stagingStage === 2} onClick={() => setStagingStage(2)} className="rounded-md px-2 py-1 text-[11px]" style={{ border: `1px solid ${stagingStage === 2 ? "#22c55e" : "#1e293b"}`, color: stagingStage === 2 ? "#bbf7d0" : "#94a3b8", backgroundColor: stagingStage === 2 ? "#14532d" : "#0f172a" }}>2. Host RAM → PCIe/I/O → GPU HBM</button>
+              </div>
+              <p className="mt-2 text-[10px] leading-4 text-slate-400" data-testid="host-staging-stage-text">Stage {stagingStage}: {stagingStage === 1 ? "receive and place network data in host RAM first." : "copy the staged host-RAM bytes into GPU HBM afterward."}</p>
+            </div>
+          )}
+          <svg viewBox="0 0 530 292" className="w-full" role="img" aria-label={`Host hardware path: ${selected.label}`} data-testid={`host-path-${pathId}`} data-staging-stage={pathId === "cpu" ? String(stagingStage) : "not-applicable"}>
+            {(Object.keys(edgeNames) as EdgeId[]).map((id) => <Edge key={id} id={id} activePayload={activePayload.includes(id)} activeControl={selected.control.includes(id)} />)}
             {(Object.keys(componentInfo) as ComponentId[]).map((id) => <Box key={id} id={id} emphasized={involvedComponents.has(id)} />)}
             <text x="22" y="24" fill="#22c55e" fontSize="8">━━ payload</text>
             <text x="92" y="24" fill="#f59e0b" fontSize="8">┅ control/orchestration</text>

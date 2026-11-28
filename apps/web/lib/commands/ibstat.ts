@@ -1,6 +1,6 @@
 import type { CommandResult } from '@/types'
 import { useLabStore } from '@/store/labStore'
-import { findFailedLab0Rail, normalizeRails } from '@/lib/lab0State'
+import { findFailedLab0Rail, ibstatPhysicalLabel, normalizeRails } from '@/lib/lab0State'
 
 export function ibstat(): CommandResult {
   const { topology, setCondition, markVerified } = useLabStore.getState()
@@ -43,8 +43,8 @@ export function ibstat(): CommandResult {
           Node GUID: ${rail.guid}
           Port 1:
                   State: ${isActive ? 'Active' : 'Down'}
-                  Physical state: ${rail.carrierState === 'up' ? 'LinkUp' : 'Disabled'}
-                  Rate: ${rail.speedGbps}
+                  Physical state: ${ibstatPhysicalLabel(rail)}
+                  Rate: ${rail.carrierState === 'up' ? rail.speedGbps : 'unknown (no carrier)'}
                   Base lid: 0
                   SM lid:   0
                   Capability mask: 0xa651e848
@@ -53,13 +53,13 @@ export function ibstat(): CommandResult {
   })
 
   const degradedRail = findFailedLab0Rail(topology.rails)
-  if (degradedRail) {
+  if (degradedRail && degradedRail.carrierState === 'up' && degradedRail.rdmaPortState === 'active' && degradedRail.switchPort === 'error-disabled') {
     setCondition('nicActiveTrapSeen', true)
     markVerified('nicActiveTrapSeen')
   }
 
   return {
-    output: `[SIMULATED ibstat output — abridged]\n${entries.join('\n\n')}` + (degradedRail ? `\n\n[SIMULATION INTERPRETATION — not ibstat output]\nibstat reports RDMA device/port state only. It does not report QP state, collective progress, or application health. Rail ${degradedRail.id} is ${degradedRail.rdmaPortState} with physical state ${degradedRail.carrierState === 'up' ? 'LinkUp' : 'Disabled'}. ${degradedRail.carrierState === 'up' ? 'This host can retain carrier while the switch-side interface is protodown and not forwarding traffic.' : 'The simulated carrier is unavailable, so the host port cannot remain physically up.'}` : ''),
+    output: `[SIMULATED ibstat output — abridged]\n${entries.join('\n\n')}` + (degradedRail ? `\n\n[SIMULATION INTERPRETATION — not ibstat output]\nibstat reports RDMA device/port state only. It does not report QP state, collective progress, or application health. Rail ${degradedRail.id} is ${degradedRail.rdmaPortState} with physical state ${ibstatPhysicalLabel(degradedRail)}. ${degradedRail.carrierState === 'up' ? 'This host can retain carrier while the switch-side interface is protodown and not forwarding traffic.' : 'The simulated carrier is unavailable, represented here as LinkDown rather than administrative disablement, so the host port cannot remain physically up.'}` : ''),
     conceptId: 'rocev2',
     type: 'success',
   }

@@ -1,6 +1,6 @@
 import type { CommandResult } from '@/types'
 import { useLabStore } from '@/store/labStore'
-import { findFailedLab0Rail, normalizeRails } from '@/lib/lab0State'
+import { findFailedLab0Rail, normalizeRails, rdmaPhysicalLabel } from '@/lib/lab0State'
 
 export function rdmaLinkShow(): CommandResult {
   const { topology, setCondition, markVerified } = useLabStore.getState()
@@ -26,7 +26,7 @@ export function rdmaLinkShow(): CommandResult {
 
     const lines = rails.map(rail => {
       const state = rail.rdmaPortState === 'active' ? 'ACTIVE' : 'DOWN'
-      const physical = rail.carrierState === 'up' ? 'LINK_UP' : 'DISABLED'
+      const physical = rdmaPhysicalLabel(rail, true)
       const pfcWarning = !topology.pfcEnabled
         ? '\n  WARNING: PFC disabled -- lossless operation not guaranteed'
         : ''
@@ -40,7 +40,7 @@ export function rdmaLinkShow(): CommandResult {
     })
 
     const interpretation = degradedRail
-      ? `\n\n[SIMULATION INTERPRETATION — not rdma output] Rail ${degradedRail.id} reports ${degradedRail.rdmaPortState}/${degradedRail.carrierState === 'up' ? 'LINK_UP' : 'DISABLED'} from the host's RDMA port and carrier state. This evidence does not diagnose QP state or application health. ${degradedRail.carrierState === 'up' ? 'A host can retain carrier in a separate switch-side forwarding/protodown scenario, so host output alone cannot prove end-to-end connectivity.' : 'Loss of carrier makes the affected RDMA port unavailable.'}`
+      ? `\n\n[SIMULATION INTERPRETATION — not rdma output] Rail ${degradedRail.id} reports ${degradedRail.rdmaPortState}/${rdmaPhysicalLabel(degradedRail, true)} from the host's RDMA port and carrier state. This evidence does not diagnose QP state or application health. ${degradedRail.carrierState === 'up' ? 'A host can retain carrier in a separate switch-side forwarding/protodown scenario, so host output alone cannot prove end-to-end connectivity.' : 'Loss of carrier is represented as LINK_DOWN, not as proof of administrative disablement, and makes the affected RDMA port unavailable.'}`
       : ''
 
     return {
